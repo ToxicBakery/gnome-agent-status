@@ -29,28 +29,46 @@ import {
 } from './widgets.js';
 
 /**
- * Reusable multi-account comparison row inside the Provider Drill-Down switcher table.
+ * Full usage card for one account inside the Provider Drill-Down page.
+ *
+ * Each signed-in account of a provider gets its own card: full-width capsule bars,
+ * `% used`/`% left`, reset countdown, pace pill, 7-day sparkline, and credits.
+ * The header pill marks the active account (`Active`) or switches to it (`Make active`).
  */
-class AccountSwitcherRow {
-    constructor({isMenuOpen, onActivate, onToggleTopBar}) {
+class AccountCard {
+    constructor({isMenuOpen, onMakeActive, onToggleTopBar}) {
         this._isMenuOpen = isMenuOpen;
         this._accountId = '';
-        this._miniBucketPool = [];
+        this._isActive = false;
+        this._bucketPool = [];
 
-        this._checkLabel = new St.Label({
-            text: '',
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'gas-account-check',
+        this.actor = createVBox({
+            style_class: 'gas-hero-card',
+            x_expand: true,
+        });
+        this._actorDisposed = false;
+        this._destroySigId = this.actor.connect('destroy', () => {
+            this._actorDisposed = true;
+            this._destroySigId = 0;
         });
 
-        this._nameLabel = new St.Label({
+        const headerRow = createHBox({
+            style_class: 'gas-hero-header-row',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const identityCol = createVBox({
+            style_class: 'gas-account-id-col',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._titleLabel = new St.Label({
             text: '',
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'gas-account-name',
+            style_class: 'gas-hero-account-title',
         });
-        this._nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
+        this._titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._sourceLabel = new St.Label({
             text: '',
             x_align: Clutter.ActorAlign.START,
@@ -58,50 +76,62 @@ class AccountSwitcherRow {
             visible: false,
         });
         this._sourceLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        identityCol.add_child(this._titleLabel);
+        identityCol.add_child(this._sourceLabel);
 
-        this._identityCol = createVBox({
-            style_class: 'gas-account-id-col',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._identityCol.add_child(this._nameLabel);
-        this._identityCol.add_child(this._sourceLabel);
-
-        this._miniBarsCol = createVBox({
-            style_class: 'gas-account-minibars-col',
-            y_align: Clutter.ActorAlign.CENTER,
-            visible: false,
-        });
-
-        this._passiveNoteLabel = new St.Label({
+        this._tierBadge = new St.Label({
             text: '',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'gas-account-passive-note',
+            style_class: 'gas-hero-tier-badge',
             visible: false,
         });
-        this._passiveNoteLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
-        const inner = createHBox({
-            style_class: 'gas-account-row-inner',
-            x_expand: true,
+        this._activePillLabel = new St.Label({
+            text: '',
             y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'gas-toggle-pill-text',
         });
-        inner.add_child(this._checkLabel);
-        inner.add_child(this._identityCol);
-        inner.add_child(this._miniBarsCol);
-        inner.add_child(this._passiveNoteLabel);
-
-        this.selectButton = new St.Button({
-            style_class: 'gas-account-row',
+        this.activeButton = new St.Button({
+            style_class: 'gas-toggle-pill',
             can_focus: true,
             track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            accessible_name: _('Make active'),
+            child: this._activePillLabel,
+            visible: false,
+        });
+        connectInteractiveButton(this.activeButton, () => {
+            if (this._accountId && !this._isActive)
+                onMakeActive(this._accountId);
+        });
+
+        headerRow.add_child(identityCol);
+        headerRow.add_child(this._tierBadge);
+        headerRow.add_child(this.activeButton);
+
+        this._bucketsBox = createVBox({
+            style_class: 'gas-hero-buckets-box',
             x_expand: true,
-            child: inner,
         });
-        connectInteractiveButton(this.selectButton, () => {
-            if (this._accountId)
-                onActivate(this._accountId);
+
+        this._sparklineChart = new SparklineChart({
+            height: 36,
+            isMenuOpen: this._isMenuOpen,
         });
+
+        this._noteLabel = new St.Label({
+            text: '',
+            style_class: 'gas-hero-empty-note',
+            visible: false,
+        });
+        this._noteLabel.clutter_text.line_wrap = true;
+
+        this._creditsLabel = new St.Label({
+            text: '',
+            style_class: 'gas-hero-credits',
+            visible: false,
+        });
+        this._creditsLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
         this._topBarRow = createHBox({
             style_class: 'gas-account-topbar-row',
@@ -136,146 +166,230 @@ class AccountSwitcherRow {
         this._topBarRow.add_child(topBarTitle);
         this._topBarRow.add_child(this.topBarButton);
 
-        this.actor = createVBox({
-            style_class: 'gas-account-item',
-            x_expand: true,
-        });
-        this.actor.add_child(this.selectButton);
+        this.actor.add_child(headerRow);
+        this.actor.add_child(this._bucketsBox);
+        this.actor.add_child(this._sparklineChart.actor);
+        this.actor.add_child(this._noteLabel);
+        this.actor.add_child(this._creditsLabel);
         this.actor.add_child(this._topBarRow);
-        this._actorDisposed = false;
-        this._destroySigId = this.actor.connect('destroy', () => {
-            this._actorDisposed = true;
-            this._destroySigId = 0;
-        });
     }
 
-    _ensureMiniBucketSlot(index) {
-        while (this._miniBucketPool.length <= index) {
-            const row = createHBox({
-                style_class: 'gas-account-minibar-line',
-                y_align: Clutter.ActorAlign.CENTER,
+    _ensureBucketSlot(index) {
+        while (this._bucketPool.length <= index) {
+            const block = createVBox({
+                style_class: 'gas-hero-bucket-block',
+                x_expand: true,
             });
-            const shortLabel = new St.Label({
+            const titleLabel = new St.Label({
                 text: '',
-                y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'gas-account-minibar-tag',
+                x_align: Clutter.ActorAlign.START,
+                style_class: 'gas-hero-bucket-title',
             });
             const bar = new CapsuleBar({
-                width: 38,
-                height: 4,
+                height: 6,
+                xExpand: true,
+                isHero: true,
                 isMenuOpen: this._isMenuOpen,
             });
-            const pctLabel = new St.Label({
-                text: '0%',
+            const captionRow = createHBox({
+                style_class: 'gas-hero-caption-row',
+                x_expand: true,
                 y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'gas-account-minibar-pct',
             });
-            const resetLabel = new St.Label({
+            const usedCaption = new St.Label({
                 text: '',
-                y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'gas-account-minibar-reset',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.START,
+                style_class: 'gas-hero-caption-left',
             });
+            const resetCaption = new St.Label({
+                text: '',
+                x_align: Clutter.ActorAlign.END,
+                style_class: 'gas-hero-caption-right',
+            });
+            captionRow.add_child(usedCaption);
+            captionRow.add_child(resetCaption);
 
-            row.add_child(shortLabel);
-            row.add_child(bar.actor);
-            row.add_child(pctLabel);
-            row.add_child(resetLabel);
-            this._miniBarsCol.add_child(row);
-            this._miniBucketPool.push({row, shortLabel, bar, pctLabel, resetLabel});
+            const paceLabel = new St.Label({
+                text: '',
+                x_align: Clutter.ActorAlign.START,
+                style_class: 'gas-hero-pace-pill',
+                visible: false,
+            });
+            paceLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+
+            block.add_child(titleLabel);
+            block.add_child(bar.actor);
+            block.add_child(captionRow);
+            block.add_child(paceLabel);
+            this._bucketsBox.add_child(block);
+            this._bucketPool.push({
+                block,
+                titleLabel,
+                bar,
+                usedCaption,
+                resetCaption,
+                paceLabel,
+            });
         }
-        return this._miniBucketPool[index];
+        return this._bucketPool[index];
     }
 
+    /**
+     * @param {{
+     *   account: object|null,
+     *   providerDisplayName: string,
+     *   tierBadge: string,
+     *   isActive: boolean,
+     *   showActiveControl: boolean,
+     *   showSourceLabel: boolean,
+     *   showTopBarToggle: boolean,
+     *   isShownInTopBar: boolean,
+     *   metricMode: string,
+     *   themeId: string,
+     *   nowEpoch: number,
+     * }} params
+     */
     update({
         account,
         providerDisplayName,
-        isSelected,
-        showSourceDisambiguator,
-        showTopBarToggle = false,
-        isShownInTopBar = false,
+        tierBadge,
+        isActive,
+        showActiveControl,
+        showSourceLabel,
+        showTopBarToggle,
+        isShownInTopBar,
         metricMode,
         themeId,
         nowEpoch,
     }) {
-        this._accountId = account.id;
-        this._checkLabel.set_text(isSelected ? '✓' : '');
+        this._accountId = account?.id || '';
+        this._isActive = Boolean(isActive);
 
-        if (isSelected)
-            this.selectButton.add_style_class_name('is-selected');
-        else
-            this.selectButton.remove_style_class_name('is-selected');
-
-        this._topBarRow.visible = Boolean(showTopBarToggle);
-        this._topBarPillLabel.set_text(isShownInTopBar ? _('On') : _('Off'));
-        if (isShownInTopBar)
-            this.topBarButton.add_style_class_name('is-active');
-        else
-            this.topBarButton.remove_style_class_name('is-active');
-
-        this._nameLabel.set_text(account.label || account.id);
-        if (showSourceDisambiguator && account.source_label) {
+        this._titleLabel.set_text(account?.label || account?.id || _('System default'));
+        if (showSourceLabel && account?.source_label) {
             this._sourceLabel.set_text(account.source_label);
             this._sourceLabel.show();
         } else {
             this._sourceLabel.hide();
         }
 
-        const buckets = Array.isArray(account.buckets) ? account.buckets : [];
-
-        // Selected active account already renders full-width gauges in the Hero Card above
-        if (isSelected) {
-            this._miniBarsCol.hide();
-            this._passiveNoteLabel.hide();
-            return;
+        if (tierBadge) {
+            this._tierBadge.set_text(tierBadge);
+            this._tierBadge.show();
+        } else {
+            this._tierBadge.hide();
         }
 
-        if (buckets.length > 0 && account.state !== 'passive_cached') {
-            this._passiveNoteLabel.hide();
-            this._miniBarsCol.show();
-            const shownBuckets = buckets.slice(0, 3);
-            for (let i = 0; i < shownBuckets.length; i++) {
-                const b = shownBuckets[i];
-                const slot = this._ensureMiniBucketSlot(i);
-                const metric = formatBucketMetric(b, metricMode);
-                slot.shortLabel.set_text(b.short_label || 'wk');
-                slot.bar.update({
-                    fillFraction: metric.fillFraction,
-                    severity: metric.severity,
-                    themeId,
-                });
-                slot.pctLabel.set_text(metric.percentText);
-                applySeverityClass(slot.pctLabel, metric.severity);
-                slot.resetLabel.set_text(
-                    formatResetCountdown(b.resets_at_epoch, nowEpoch, {prefix: false})
-                );
-                slot.row.show();
+        // `Active` is a passive marker; `Make active` pins this account for the provider.
+        this.activeButton.visible = Boolean(showActiveControl && this._accountId);
+        this._activePillLabel.set_text(this._isActive ? _('Active') : _('Make active'));
+        this.activeButton.accessible_name = this._isActive ? _('Active') : _('Make active');
+        this.activeButton.reactive = !this._isActive;
+        this.activeButton.can_focus = !this._isActive;
+        if (this._isActive) {
+            this.activeButton.add_style_class_name('is-active');
+            this.actor.add_style_class_name('is-active-account');
+        } else {
+            this.activeButton.remove_style_class_name('is-active');
+            this.actor.remove_style_class_name('is-active-account');
+        }
+
+        const buckets = Array.isArray(account?.buckets) ? account.buckets : [];
+        for (let i = 0; i < buckets.length; i++) {
+            const b = buckets[i];
+            const slot = this._ensureBucketSlot(i);
+            const metric = formatBucketMetric(b, metricMode);
+
+            slot.titleLabel.set_text(_(formatBucketDisplayLabel(b)));
+            slot.bar.update({
+                fillFraction: metric.fillFraction,
+                severity: metric.severity,
+                themeId,
+            });
+            slot.usedCaption.set_text(metric.heroCaption);
+            slot.resetCaption.set_text(
+                formatResetCountdown(b.resets_at_epoch, nowEpoch, {prefix: true, translate: _})
+            );
+            const pace = computeBucketPace(b, nowEpoch);
+            if (pace) {
+                slot.paceLabel.set_text(pace.text);
+                applySeverityClass(slot.paceLabel, pace.severity);
+                slot.paceLabel.show();
+            } else {
+                slot.paceLabel.hide();
             }
-            for (let i = shownBuckets.length; i < this._miniBucketPool.length; i++)
-                this._miniBucketPool[i].row.hide();
-            return;
+            slot.block.show();
+        }
+        for (let i = buckets.length; i < this._bucketPool.length; i++)
+            this._bucketPool[i].block.hide();
+        this._bucketsBox.visible = buckets.length > 0;
+
+        this._sparklineChart.update({
+            points: account?.sparkline,
+            metricMode,
+            themeId,
+        });
+
+        let note = '';
+        if (buckets.length === 0) {
+            note = account?.error ||
+                account?.status_note ||
+                (account?.state === 'signed_out'
+                    ? _('This account is signed out. Click Sign in below to re-authenticate.')
+                    : _('Updates when %s runs').replace('%s', providerDisplayName));
+        } else if (account?.state === 'passive_cached' && account?.status_note) {
+            note = account.status_note;
+        }
+        if (note) {
+            this._noteLabel.set_text(note);
+            this._noteLabel.show();
+        } else {
+            this._noteLabel.hide();
         }
 
-        this._miniBarsCol.hide();
-        const passiveText = account.status_note ||
-            account.error ||
-            _('Updates when %s runs').replace('%s', providerDisplayName);
-        this._passiveNoteLabel.set_text(passiveText);
-        this._passiveNoteLabel.show();
+        const creditsText = formatCreditsSummary(account?.credits) ||
+            (typeof account?.extra_info === 'string' ? account.extra_info.trim() : '');
+        if (creditsText) {
+            this._creditsLabel.set_text(creditsText);
+            this._creditsLabel.show();
+        } else {
+            this._creditsLabel.hide();
+        }
+
+        this._topBarRow.visible = Boolean(showTopBarToggle && this._accountId);
+        this._topBarPillLabel.set_text(isShownInTopBar ? _('On') : _('Off'));
+        if (isShownInTopBar)
+            this.topBarButton.add_style_class_name('is-active');
+        else
+            this.topBarButton.remove_style_class_name('is-active');
+    }
+
+    /** Visible focus targets of this card, in visual order. */
+    getFocusables() {
+        const out = [];
+        if (this.activeButton.visible && this.activeButton.can_focus)
+            out.push(this.activeButton);
+        if (this._topBarRow.visible)
+            out.push(this.topBarButton);
+        return out;
     }
 
     repaintBars() {
-        if (this._actorDisposed || !this._miniBarsCol?.visible)
+        if (this._actorDisposed)
             return;
-        for (const slot of this._miniBucketPool) {
-            if (slot.row.visible)
+        for (const slot of this._bucketPool) {
+            if (slot.block.visible)
                 slot.bar.repaintIfOpen();
         }
+        this._sparklineChart.repaintIfOpen();
     }
 
     destroy() {
-        for (const slot of this._miniBucketPool)
-            slot.bar.destroy();
-        this._miniBucketPool = [];
+        this._sparklineChart?.destroy();
+        for (const slot of this._bucketPool)
+            slot.bar?.destroy();
+        this._bucketPool = [];
 
         if (!this._actorDisposed && this.actor && this._destroySigId) {
             try {
@@ -289,8 +403,9 @@ class AccountSwitcherRow {
 /**
  * Page 2 (`Provider Drill-Down`):
  * - `‹` Back nav + brand icon + provider name + `Updated just now` / relative age
- * - Recessed Active Account Hero Card (full-width `6px` capsule bars + `% used`/`% left` + `Resets in ...` + `credits`)
- * - Multi-Account Switcher Table (`System default` + accounts with `✓` active pill, mini-bars, passive state)
+ * - One recessed Account Card for each signed-in account (full-width `6px` capsule bars + `% used`/`% left`
+ *   + `Resets in ...` + pace + sparkline + `credits`), with an `Active` / `Make active` pill
+ * - `Active account` section with the `System default` choice (only when two or more accounts exist)
  * - `Signed out` section with inline `[Sign in]` terminal button
  */
 export class ProviderDetailPage {
@@ -317,8 +432,7 @@ export class ProviderDetailPage {
         this._currentDashboardUrl = null;
         this._pinnedDefaultIds = new Set();
 
-        this._heroBucketPool = [];
-        this._accountRowPool = [];
+        this._accountCardPool = [];
         this._signedOutRowPool = [];
         this._destroyed = false;
         this._actorDisposed = false;
@@ -408,93 +522,23 @@ export class ProviderDetailPage {
             x_expand: true,
         });
 
-        // 1. Active Account Hero Card
-        this._heroCard = createVBox({
-            style_class: 'gas-hero-card',
+        // 1. Account Cards (one for each signed-in account)
+        this._accountCardsBox = createVBox({
+            style_class: 'gas-account-cards-box',
             x_expand: true,
         });
 
-        const heroHeaderRow = createHBox({
-            style_class: 'gas-hero-header-row',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._heroAccountLabel = new St.Label({
-            text: '',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.START,
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'gas-hero-account-title',
-        });
-        this._heroAccountLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
-        this._heroTierBadge = new St.Label({
-            text: '',
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'gas-hero-tier-badge',
-            visible: false,
-        });
-        heroHeaderRow.add_child(this._heroAccountLabel);
-        heroHeaderRow.add_child(this._heroTierBadge);
-
-        this._heroBucketsBox = createVBox({
-            style_class: 'gas-hero-buckets-box',
-            x_expand: true,
-        });
-
-        this._sparklineChart = new SparklineChart({
-            height: 36,
-            isMenuOpen: this._isMenuOpen,
-        });
-
-        this._heroEmptyNote = new St.Label({
-            text: '',
-            style_class: 'gas-hero-empty-note',
-            visible: false,
-        });
-        this._heroEmptyNote.clutter_text.line_wrap = true;
-
-        this._heroCreditsLabel = new St.Label({
-            text: '',
-            style_class: 'gas-hero-credits',
-            visible: false,
-        });
-        this._heroCreditsLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
-        this._heroCard.add_child(heroHeaderRow);
-        this._heroCard.add_child(this._heroBucketsBox);
-        this._heroCard.add_child(this._sparklineChart.actor);
-        this._heroCard.add_child(this._heroEmptyNote);
-        this._heroCard.add_child(this._heroCreditsLabel);
-
-        // 2. Multi-Account Switcher Table
+        // 2. `Active account` section
         this._accountsSection = createVBox({
             style_class: 'gas-accounts-section',
             x_expand: true,
+            visible: false,
         });
-
-        const colHeaderRow = createHBox({
-            style_class: 'gas-accounts-col-headers',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._colAccountHeader = new St.Label({
-            text: _('Account'),
-            x_expand: true,
+        const activeAccountHeader = new St.Label({
+            text: _('Active account'),
             x_align: Clutter.ActorAlign.START,
-            style_class: 'gas-col-header-label',
+            style_class: 'gas-section-header',
         });
-        this._colMetricHeader = new St.Label({
-            text: _('Used'),
-            style_class: 'gas-col-header-label gas-col-header-used',
-        });
-        this._colResetHeader = new St.Label({
-            text: _('Reset'),
-            style_class: 'gas-col-header-label gas-col-header-reset',
-        });
-        colHeaderRow.add_child(this._colAccountHeader);
-        colHeaderRow.add_child(this._colMetricHeader);
-        colHeaderRow.add_child(this._colResetHeader);
 
         // `System default` row
         this._sysDefaultCheck = new St.Label({
@@ -532,14 +576,8 @@ export class ProviderDetailPage {
             this._onSelectAccount(this._currentProviderId, 'default');
         });
 
-        this._accountRowsBox = createVBox({
-            style_class: 'gas-account-rows-box',
-            x_expand: true,
-        });
-
-        this._accountsSection.add_child(colHeaderRow);
+        this._accountsSection.add_child(activeAccountHeader);
         this._accountsSection.add_child(this._sysDefaultBtn);
-        this._accountsSection.add_child(this._accountRowsBox);
 
         // 3. `Signed out` Section
         this._signedOutSection = createVBox({
@@ -559,7 +597,7 @@ export class ProviderDetailPage {
         this._signedOutSection.add_child(signedOutHeader);
         this._signedOutSection.add_child(this._signedOutList);
 
-        bodyBox.add_child(this._heroCard);
+        bodyBox.add_child(this._accountCardsBox);
         bodyBox.add_child(this._accountsSection);
         bodyBox.add_child(this._signedOutSection);
         setScrollChild(this._scrollView, bodyBox);
@@ -591,72 +629,11 @@ export class ProviderDetailPage {
         this.actor.add_child(footerBox);
     }
 
-    _ensureHeroBucketSlot(index) {
-        while (this._heroBucketPool.length <= index) {
-            const block = createVBox({
-                style_class: 'gas-hero-bucket-block',
-                x_expand: true,
-            });
-            const titleLabel = new St.Label({
-                text: '',
-                x_align: Clutter.ActorAlign.START,
-                style_class: 'gas-hero-bucket-title',
-            });
-            const bar = new CapsuleBar({
-                height: 6,
-                xExpand: true,
-                isHero: true,
+    _ensureAccountCardSlot(index) {
+        while (this._accountCardPool.length <= index) {
+            const card = new AccountCard({
                 isMenuOpen: this._isMenuOpen,
-            });
-            const captionRow = createHBox({
-                style_class: 'gas-hero-caption-row',
-                x_expand: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            const usedCaption = new St.Label({
-                text: '',
-                x_expand: true,
-                x_align: Clutter.ActorAlign.START,
-                style_class: 'gas-hero-caption-left',
-            });
-            const resetCaption = new St.Label({
-                text: '',
-                x_align: Clutter.ActorAlign.END,
-                style_class: 'gas-hero-caption-right',
-            });
-            captionRow.add_child(usedCaption);
-            captionRow.add_child(resetCaption);
-
-            const paceLabel = new St.Label({
-                text: '',
-                x_align: Clutter.ActorAlign.START,
-                style_class: 'gas-hero-pace-pill',
-                visible: false,
-            });
-            paceLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
-            block.add_child(titleLabel);
-            block.add_child(bar.actor);
-            block.add_child(captionRow);
-            block.add_child(paceLabel);
-            this._heroBucketsBox.add_child(block);
-            this._heroBucketPool.push({
-                block,
-                titleLabel,
-                bar,
-                usedCaption,
-                resetCaption,
-                paceLabel,
-            });
-        }
-        return this._heroBucketPool[index];
-    }
-
-    _ensureAccountRowSlot(index) {
-        while (this._accountRowPool.length <= index) {
-            const rowWidget = new AccountSwitcherRow({
-                isMenuOpen: this._isMenuOpen,
-                onActivate: accountId => {
+                onMakeActive: accountId => {
                     if (!this._currentProviderId)
                         return;
                     this._pinnedDefaultIds.delete(this._currentProviderId);
@@ -666,10 +643,10 @@ export class ProviderDetailPage {
                     this._toggleTopBarAccount(accountId);
                 },
             });
-            this._accountRowsBox.add_child(rowWidget.actor);
-            this._accountRowPool.push(rowWidget);
+            this._accountCardsBox.add_child(card.actor);
+            this._accountCardPool.push(card);
         }
-        return this._accountRowPool[index];
+        return this._accountCardPool[index];
     }
 
     _toggleTopBarAccount(accountId) {
@@ -781,78 +758,6 @@ export class ProviderDetailPage {
         const updatedEpoch = activeAcc?.updated_at_epoch || reportUpdatedEpoch || 0;
         this._updatedLabel.set_text(formatRelativeUpdated(updatedEpoch, nowEpoch, _));
 
-        // Hero Card
-        this._heroAccountLabel.set_text(activeAcc?.label || _('System default'));
-        const tierBadge = activeAcc?.plan_tier || provider.plan_badge || activeAcc?.source_label || '';
-        if (tierBadge) {
-            this._heroTierBadge.set_text(tierBadge);
-            this._heroTierBadge.show();
-        } else {
-            this._heroTierBadge.hide();
-        }
-
-        const heroBuckets = Array.isArray(activeAcc?.buckets) ? activeAcc.buckets : [];
-        for (let i = 0; i < heroBuckets.length; i++) {
-            const b = heroBuckets[i];
-            const slot = this._ensureHeroBucketSlot(i);
-            const metric = formatBucketMetric(b, metricMode);
-
-            slot.titleLabel.set_text(_(formatBucketDisplayLabel(b)));
-            slot.bar.update({
-                fillFraction: metric.fillFraction,
-                severity: metric.severity,
-                themeId,
-            });
-            slot.usedCaption.set_text(metric.heroCaption);
-            slot.resetCaption.set_text(
-                formatResetCountdown(b.resets_at_epoch, nowEpoch, {prefix: true, translate: _})
-            );
-            const pace = computeBucketPace(b, nowEpoch);
-            if (pace) {
-                slot.paceLabel.set_text(pace.text);
-                applySeverityClass(slot.paceLabel, pace.severity);
-                slot.paceLabel.show();
-            } else {
-                slot.paceLabel.hide();
-            }
-            slot.block.show();
-        }
-        for (let i = heroBuckets.length; i < this._heroBucketPool.length; i++)
-            this._heroBucketPool[i].block.hide();
-
-        this._heroBucketsBox.visible = heroBuckets.length > 0;
-        this._sparklineChart.update({
-            points: activeAcc?.sparkline,
-            metricMode,
-            themeId,
-        });
-
-        if (heroBuckets.length === 0) {
-            const emptyMsg = activeAcc?.error ||
-                activeAcc?.status_note ||
-                (activeAcc?.state === 'signed_out'
-                    ? _('This account is signed out. Click Sign in below to re-authenticate.')
-                    : _('Updates when %s runs').replace('%s', displayName));
-            this._heroEmptyNote.set_text(emptyMsg);
-            this._heroEmptyNote.show();
-        } else {
-            this._heroEmptyNote.hide();
-        }
-
-        const creditsText = formatCreditsSummary(activeAcc?.credits) ||
-            (typeof activeAcc?.extra_info === 'string' ? activeAcc.extra_info.trim() : '');
-        if (creditsText) {
-            this._heroCreditsLabel.set_text(creditsText);
-            this._heroCreditsLabel.show();
-        } else {
-            this._heroCreditsLabel.hide();
-        }
-
-        // Account Switcher Table
-        this._colAccountHeader.set_text(_('%s Account').replace('%s', displayName));
-        this._colMetricHeader.set_text(metricMode === 'remaining' ? _('% Left') : _('Used'));
-        this._colResetHeader.set_text(_('Reset'));
-
         const allAccounts = Array.isArray(provider.accounts) ? provider.accounts : [];
         const usableAccounts = allAccounts.filter(a => a && a.state !== 'signed_out');
         const signedOutAccounts = allAccounts.filter(a => a && a.state === 'signed_out');
@@ -865,34 +770,44 @@ export class ProviderDetailPage {
         const isDefaultPinned = provider.active_account_id === 'default' ||
             this._pinnedDefaultIds.has(provider.id) && activeAcc?.is_system_default;
 
+        // `Active account` section: only meaningful when there is a choice to make
+        const hasAccountChoice = usableAccounts.length > 1;
+        this._accountsSection.visible = hasAccountChoice;
         this._sysDefaultCheck.set_text(isDefaultPinned ? '✓' : '');
         if (isDefaultPinned)
             this._sysDefaultBtn.add_style_class_name('is-selected');
         else
             this._sysDefaultBtn.remove_style_class_name('is-selected');
 
-        for (let i = 0; i < usableAccounts.length; i++) {
-            const acc = usableAccounts[i];
-            const rowWidget = this._ensureAccountRowSlot(i);
-            const isSelected = !isDefaultPinned && (
-                (provider.active_account_id && acc.id === provider.active_account_id) ||
-                (!provider.active_account_id && Boolean(acc.is_active))
-            );
-            rowWidget.actor.show();
-            rowWidget.update({
+        // Account Cards: one for each signed-in account. With no signed-in account,
+        // one card shows the active (signed-out or missing) account state.
+        const cardAccounts = usableAccounts.length > 0 ? usableAccounts : [activeAcc];
+        for (let i = 0; i < cardAccounts.length; i++) {
+            const acc = cardAccounts[i];
+            const card = this._ensureAccountCardSlot(i);
+            const isActive = Boolean(acc && activeAcc && acc.id === activeAcc.id);
+            const showSourceLabel = (labelCounts.get(acc?.label) || 0) > 1;
+            const tierBadge = acc?.plan_tier ||
+                (isActive ? provider.plan_badge : '') ||
+                (showSourceLabel ? '' : acc?.source_label) ||
+                '';
+            card.actor.show();
+            card.update({
                 account: acc,
                 providerDisplayName: displayName,
-                isSelected,
-                showSourceDisambiguator: (labelCounts.get(acc.label) || 0) > 1,
-                showTopBarToggle,
-                isShownInTopBar: selectedAccountIdSet.has(acc.id),
+                tierBadge,
+                isActive,
+                showActiveControl: hasAccountChoice,
+                showSourceLabel,
+                showTopBarToggle: showTopBarToggle && usableAccounts.length > 0,
+                isShownInTopBar: Boolean(acc && selectedAccountIdSet.has(acc.id)),
                 metricMode,
                 themeId,
                 nowEpoch,
             });
         }
-        for (let i = usableAccounts.length; i < this._accountRowPool.length; i++)
-            this._accountRowPool[i].actor.hide();
+        for (let i = cardAccounts.length; i < this._accountCardPool.length; i++)
+            this._accountCardPool[i].actor.hide();
 
         // Signed out section
         if (signedOutAccounts.length > 0) {
@@ -924,15 +839,12 @@ export class ProviderDetailPage {
             return Clutter.EVENT_PROPAGATE;
 
         const focusables = [];
-        if (this._sysDefaultBtn?.visible)
-            focusables.push(this._sysDefaultBtn);
-        for (const rowWidget of this._accountRowPool) {
-            if (rowWidget.actor?.visible) {
-                focusables.push(rowWidget.selectButton ?? rowWidget.actor);
-                if (rowWidget._topBarRow?.visible && rowWidget.topBarButton)
-                    focusables.push(rowWidget.topBarButton);
-            }
+        for (const card of this._accountCardPool) {
+            if (card.actor?.visible)
+                focusables.push(...card.getFocusables());
         }
+        if (this._accountsSection?.visible && this._sysDefaultBtn?.visible)
+            focusables.push(this._sysDefaultBtn);
         if (focusables.length === 0)
             return Clutter.EVENT_PROPAGATE;
 
@@ -954,14 +866,9 @@ export class ProviderDetailPage {
     repaintBars() {
         if (this._destroyed || this._actorDisposed)
             return;
-        for (const slot of this._heroBucketPool) {
-            if (slot.block.visible)
-                slot.bar.repaintIfOpen();
-        }
-        this._sparklineChart.repaintIfOpen();
-        for (const rowWidget of this._accountRowPool) {
-            if (rowWidget.actor.visible)
-                rowWidget.repaintBars();
+        for (const card of this._accountCardPool) {
+            if (card.actor.visible)
+                card.repaintBars();
         }
     }
 
@@ -970,14 +877,9 @@ export class ProviderDetailPage {
             return;
         this._destroyed = true;
 
-        this._sparklineChart?.destroy();
-        for (const slot of this._heroBucketPool)
-            slot.bar?.destroy();
-        this._heroBucketPool = [];
-
-        for (const rowWidget of this._accountRowPool)
-            rowWidget.destroy();
-        this._accountRowPool = [];
+        for (const card of this._accountCardPool)
+            card.destroy();
+        this._accountCardPool = [];
         this._signedOutRowPool = [];
 
         if (!this._actorDisposed && this.actor && this._actorDestroySigId) {

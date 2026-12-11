@@ -1044,11 +1044,20 @@ msgid "Text"
 msgstr ""
 
 #: extension/format.js
+#: extension/popover/detailPage.js
 msgid "Active"
 msgstr ""
 
 #: extension/format.js
 msgid "Selected"
+msgstr ""
+
+#: extension/popover/detailPage.js
+msgid "Make active"
+msgstr ""
+
+#: extension/popover/detailPage.js
+msgid "Active account"
 msgstr ""
 
 #: extension/popover/optionsPage.js
