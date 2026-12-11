@@ -18,6 +18,8 @@ import {
     PROVIDER_BY_ID,
     THEME_PRESETS,
     buildConfigUpsertArgs,
+    moveAccountInOrder,
+    orderAccountIds,
     slugifyAccountId,
 } from './format.js';
 
@@ -1786,6 +1788,7 @@ export default class AgentStatusPreferences extends ExtensionPreferences {
         agentsGroup.connect('destroy', disconnectAgentSigs);
 
         page.add(agentsGroup);
+        page.add(this._buildAccountOrderGroup(settings, cli, showToast, _));
 
         return {
             page,
@@ -1803,6 +1806,224 @@ export default class AgentStatusPreferences extends ExtensionPreferences {
                 }
             },
         };
+    }
+
+    /**
+     * `Account Order` group: up/down buttons for the accounts of each provider that has two
+     * or more accounts. It writes the `account-order` GSettings key only. `config.toml` does
+     * not change, so the active and system-default accounts stay the same.
+     */
+    _buildAccountOrderGroup(settings, cli, showToast, _) {
+        const hasAccountOrderKey = hasSettingKey(settings, 'account-order');
+        const group = new Adw.PreferencesGroup({
+            title: escapeMarkup(_('Account Order')),
+            description: escapeMarkup(
+                _(
+                    'Move the accounts of a provider up or down. This order applies to the top bar, the popover cards, and the copied summary. It does not change the active or default account.'
+                )
+            ),
+        });
+
+        const headerBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 6,
+            valign: Gtk.Align.CENTER,
+        });
+        const resetBtn = new Gtk.Button({
+            label: _('Reset Account Order'),
+            tooltip_text: _('Show the accounts in the collector order'),
+            valign: Gtk.Align.CENTER,
+            css_classes: ['flat'],
+        });
+        const reloadBtn = new Gtk.Button({
+            icon_name: 'view-refresh-symbolic',
+            tooltip_text: _('Reload accounts'),
+            valign: Gtk.Align.CENTER,
+            css_classes: ['flat'],
+        });
+        reloadBtn.update_property([Gtk.AccessibleProperty.LABEL], [_('Reload accounts')]);
+        headerBox.append(resetBtn);
+        headerBox.append(reloadBtn);
+        group.set_header_suffix(headerBox);
+
+        // Providers with two or more accounts, in collector (report) order.
+        let providers = [];
+        let loadError = null;
+        let pendingFocus = null;
+        const rows = [];
+
+        const readOrder = () => (hasAccountOrderKey ? settings.get_strv('account-order') : []);
+        const readProviderRank = () => {
+            const order = normalizeProviderOrder(
+                hasSettingKey(settings, 'provider-order')
+                    ? settings.get_strv('provider-order')
+                    : resolveDefaultProviderOrder()
+            );
+            return new Map(order.map((id, idx) => [id, idx]));
+        };
+
+        const addInfoRow = (title, subtitle) => {
+            const row = new Adw.ActionRow({
+                title: escapeMarkup(title),
+                subtitle: escapeMarkup(subtitle),
+            });
+            group.add(row);
+            rows.push(row);
+        };
+
+        const render = () => {
+            if (cli.isDestroyed)
+                return;
+            while (rows.length > 0)
+                group.remove(rows.pop());
+
+            const order = readOrder();
+            resetBtn.set_sensitive(hasAccountOrderKey && order.length > 0);
+
+            if (loadError) {
+                addInfoRow(_('Could not load accounts'), loadError);
+                return;
+            }
+            if (providers.length === 0) {
+                addInfoRow(
+                    _('No provider has two or more accounts'),
+                    _('Add a second account, then reload this list.')
+                );
+                return;
+            }
+
+            const rank = readProviderRank();
+            const sortedProviders = [...providers].sort(
+                (a, b) => (rank.get(a.id) ?? 1000) - (rank.get(b.id) ?? 1000)
+            );
+            let focusTarget = null;
+
+            for (const prov of sortedProviders) {
+                const reportIds = prov.accounts.map(a => a.id);
+                const orderedIds = orderAccountIds(reportIds, order);
+                for (let idx = 0; idx < orderedIds.length; idx++) {
+                    const accountId = orderedIds[idx];
+                    const acc = prov.accounts.find(a => a.id === accountId);
+                    const name = acc?.label || accountId;
+                    const row = new Adw.ActionRow({
+                        title: escapeMarkup(name),
+                        subtitle: escapeMarkup(
+                            _('%s · Position %d · %s')
+                                .replace('%s', prov.displayName)
+                                .replace('%d', String(idx + 1))
+                                .replace('%s', acc?.source_label || accountId)
+                        ),
+                    });
+
+                    const upLabel = _('Move %s up').replace('%s', name);
+                    const downLabel = _('Move %s down').replace('%s', name);
+                    const upBtn = new Gtk.Button({
+                        icon_name: 'go-up-symbolic',
+                        tooltip_text: upLabel,
+                        valign: Gtk.Align.CENTER,
+                        has_frame: false,
+                        css_classes: ['flat'],
+                        sensitive: hasAccountOrderKey && idx > 0,
+                    });
+                    const downBtn = new Gtk.Button({
+                        icon_name: 'go-down-symbolic',
+                        tooltip_text: downLabel,
+                        valign: Gtk.Align.CENTER,
+                        has_frame: false,
+                        css_classes: ['flat'],
+                        sensitive: hasAccountOrderKey && idx < orderedIds.length - 1,
+                    });
+                    upBtn.update_property([Gtk.AccessibleProperty.LABEL], [upLabel]);
+                    downBtn.update_property([Gtk.AccessibleProperty.LABEL], [downLabel]);
+
+                    const move = delta => {
+                        if (cli.isDestroyed || !hasAccountOrderKey)
+                            return;
+                        pendingFocus = {accountId, delta};
+                        settings.set_strv(
+                            'account-order',
+                            moveAccountInOrder(readOrder(), reportIds, accountId, delta)
+                        );
+                    };
+                    upBtn.connect('clicked', () => move(-1));
+                    downBtn.connect('clicked', () => move(1));
+
+                    if (pendingFocus?.accountId === accountId) {
+                        const preferred = pendingFocus.delta < 0 ? upBtn : downBtn;
+                        focusTarget = preferred.get_sensitive()
+                            ? preferred
+                            : (preferred === upBtn ? downBtn : upBtn);
+                    }
+
+                    row.add_suffix(upBtn);
+                    row.add_suffix(downBtn);
+                    group.add(row);
+                    rows.push(row);
+                }
+            }
+
+            pendingFocus = null;
+            focusTarget?.grab_focus();
+        };
+
+        const load = async () => {
+            try {
+                const report = await cli.runJsonAsync(['cached']);
+                if (cli.isDestroyed)
+                    return;
+                loadError = null;
+                providers = (Array.isArray(report?.providers) ? report.providers : [])
+                    .map(p => ({
+                        id: String(p?.id ?? ''),
+                        displayName: String(
+                            PREFS_PROVIDER_BY_ID[p?.id]?.displayName || p?.display_name || p?.id || ''
+                        ),
+                        accounts: (Array.isArray(p?.accounts) ? p.accounts : [])
+                            .filter(a => a && typeof a.id === 'string' && a.id !== '')
+                            .map(a => ({
+                                id: a.id,
+                                label: typeof a.label === 'string' ? a.label : '',
+                                source_label: typeof a.source_label === 'string' ? a.source_label : '',
+                            })),
+                    }))
+                    .filter(p => p.id && p.accounts.length >= 2);
+            } catch (e) {
+                if (cli.isDestroyed)
+                    return;
+                loadError = e.message || String(e);
+            }
+            render();
+        };
+
+        resetBtn.connect('clicked', () => {
+            if (cli.isDestroyed || !hasAccountOrderKey)
+                return;
+            settings.set_strv('account-order', []);
+            showToast(_('Restored the collector order of the accounts'));
+        });
+        reloadBtn.connect('clicked', () => {
+            if (!cli.isDestroyed)
+                void load();
+        });
+
+        const sigIds = [];
+        for (const key of ['account-order', 'provider-order']) {
+            if (hasSettingKey(settings, key))
+                sigIds.push(settings.connect(`changed::${key}`, () => render()));
+        }
+        const disconnect = () => {
+            while (sigIds.length > 0) {
+                const id = sigIds.pop();
+                if (id)
+                    settings.disconnect(id);
+            }
+        };
+        cli.trackCleanup(disconnect);
+        group.connect('destroy', disconnect);
+
+        addInfoRow(_('Loading accounts…'), '');
+        void load();
+        return group;
     }
 
     _buildAccountsPage(window, cli, showToast, _, onReloadConfig = null) {

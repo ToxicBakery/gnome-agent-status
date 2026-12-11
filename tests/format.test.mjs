@@ -50,6 +50,9 @@ import {
     resolveEffectivePopoverLayout,
     slugifyAccountId,
     sortProvidersByOrder,
+    sortProviderAccountsByOrder,
+    moveAccountInOrder,
+    orderAccountIds,
     summarizeOverflowProviders,
     tokenizeLoginCommand,
 } from '../extension/format.js';
@@ -455,6 +458,69 @@ describe('sortProvidersByOrder, filterVisibleProviders, Layout & Overflow Disclo
 // ---------------------------------------------------------------------------
 // 3. 7-Day Sparkline Normalization & 1-Click Clipboard Summary
 // ---------------------------------------------------------------------------
+
+describe('account-order: orderAccountIds, sortProviderAccountsByOrder & moveAccountInOrder', () => {
+    const providers = [
+        {
+            id: 'claude',
+            active_account_id: 'claude:ian',
+            accounts: [{id: 'claude:ian', label: 'Ian'}, {id: 'claude:toxic', label: 'Toxic'}],
+        },
+        {
+            id: 'agy',
+            active_account_id: 'agy:ian',
+            accounts: [
+                {id: 'agy:toxic', label: 'Toxic'},
+                {id: 'agy:ian', label: 'Ian'},
+                {id: 'agy:new', label: 'New'},
+            ],
+        },
+        {id: 'grok', accounts: [{id: 'grok:default', label: 'Grok'}]},
+    ];
+
+    it('puts listed IDs first and keeps the report order of unlisted IDs', () => {
+        assert.deepEqual(
+            orderAccountIds(['a', 'b', 'c', 'd'], ['c', 'missing', 'a']),
+            ['c', 'a', 'b', 'd']
+        );
+        assert.deepEqual(orderAccountIds(['a', 'b'], []), ['a', 'b']);
+        assert.deepEqual(orderAccountIds(['a', 'b'], [' b ', 'b']), ['b', 'a']);
+    });
+
+    it('sorts the accounts of each provider without a change to the active account', () => {
+        const sorted = sortProviderAccountsByOrder(providers, ['agy:ian', 'agy:toxic']);
+        assert.deepEqual(sorted[1].accounts.map(a => a.id), ['agy:ian', 'agy:toxic', 'agy:new']);
+        assert.equal(sorted[1].active_account_id, 'agy:ian');
+        assert.notEqual(sorted[1], providers[1], 'a changed provider is a copy');
+        assert.deepEqual(
+            providers[1].accounts.map(a => a.id),
+            ['agy:toxic', 'agy:ian', 'agy:new'],
+            'the input stays unchanged'
+        );
+        assert.equal(sorted[0], providers[0], 'an unchanged provider is the same object');
+        assert.equal(sorted[2], providers[2]);
+        assert.equal(sortProviderAccountsByOrder(providers, []), providers);
+    });
+
+    it('moves one account and keeps the entries of other providers', () => {
+        const start = ['claude:toxic', 'claude:ian'];
+        const agyIds = providers[1].accounts.map(a => a.id);
+
+        const up = moveAccountInOrder(start, agyIds, 'agy:ian', -1);
+        assert.deepEqual(up, ['claude:toxic', 'claude:ian', 'agy:ian', 'agy:toxic', 'agy:new']);
+
+        const down = moveAccountInOrder(up, agyIds, 'agy:ian', 1);
+        assert.deepEqual(down, ['claude:toxic', 'claude:ian', 'agy:toxic', 'agy:ian', 'agy:new']);
+
+        assert.deepEqual(moveAccountInOrder(up, agyIds, 'agy:ian', -1), up, 'first stays first');
+        assert.deepEqual(moveAccountInOrder(up, agyIds, 'agy:new', 1), up, 'last stays last');
+        assert.deepEqual(moveAccountInOrder(up, agyIds, 'agy:missing', 1), up);
+
+        const sorted = sortProviderAccountsByOrder(providers, down);
+        assert.deepEqual(sorted[0].accounts.map(a => a.id), ['claude:toxic', 'claude:ian']);
+        assert.deepEqual(sorted[1].accounts.map(a => a.id), ['agy:toxic', 'agy:ian', 'agy:new']);
+    });
+});
 
 describe('normalizeSparklinePoints & formatClipboardSummary', () => {
     const NOW = 1_760_000_000;

@@ -1050,3 +1050,47 @@ msgstr ""
 #: extension/format.js
 msgid "Selected"
 msgstr ""
+
+#: extension/prefs.js
+msgid "Account Order"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Move the accounts of a provider up or down. This order applies to the top bar, the popover cards, and the copied summary. It does not change the active or default account."
+msgstr ""
+
+#: extension/prefs.js
+msgid "Reset Account Order"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Show the accounts in the collector order"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Reload accounts"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Could not load accounts"
+msgstr ""
+
+#: extension/prefs.js
+msgid "No provider has two or more accounts"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Add a second account, then reload this list."
+msgstr ""
+
+#: extension/prefs.js
+msgid "%s · Position %d · %s"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Restored the collector order of the accounts"
+msgstr ""
+
+#: extension/prefs.js
+msgid "Loading accounts…"
+msgstr ""

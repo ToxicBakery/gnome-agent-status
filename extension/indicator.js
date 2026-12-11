@@ -23,6 +23,7 @@ import {
     filterVisibleProviders,
     formatClipboardSummary,
     normalizeStatusReport,
+    sortProviderAccountsByOrder,
     sortProvidersByOrder,
 } from './format.js';
 import {PopoverTooltipManager} from './popover/widgets.js';
@@ -380,16 +381,18 @@ class AgentStatusIndicator extends PanelMenu.Button {
             );
         }
 
-        const orderSigId = connectSettingChangedSafe(
-            this._settings,
-            'provider-order',
-            () => {
-                if (!this._destroyed)
-                    this._syncPanelPresentation();
-            }
-        );
-        if (orderSigId)
-            this._settingsSigIds.push(orderSigId);
+        for (const orderKey of ['provider-order', 'account-order']) {
+            const orderSigId = connectSettingChangedSafe(
+                this._settings,
+                orderKey,
+                () => {
+                    if (!this._destroyed)
+                        this._syncPanelPresentation();
+                }
+            );
+            if (orderSigId)
+                this._settingsSigIds.push(orderSigId);
+        }
 
         this._menuSigIds.push(
             this.menu.connect('open-state-changed', (_menu, isOpen) => {
@@ -619,9 +622,12 @@ class AgentStatusIndicator extends PanelMenu.Button {
             'provider-order',
             DEFAULT_PROVIDER_ORDER
         );
-        const visibleProviders = sortProvidersByOrder(
-            filterVisibleProviders(normalized?.providers ?? [], hidden),
-            orderIds
+        const visibleProviders = sortProviderAccountsByOrder(
+            sortProvidersByOrder(
+                filterVisibleProviders(normalized?.providers ?? [], hidden),
+                orderIds
+            ),
+            getSettingStrvSafe(this._settings, 'account-order', [])
         );
         const metricMode = this._settings.get_string('metric-mode') === 'remaining'
             ? 'remaining'
@@ -662,7 +668,10 @@ class AgentStatusIndicator extends PanelMenu.Button {
             'provider-order',
             DEFAULT_PROVIDER_ORDER
         );
-        return sortProvidersByOrder(filterVisibleProviders(providers, hidden), orderIds);
+        return sortProviderAccountsByOrder(
+            sortProvidersByOrder(filterVisibleProviders(providers, hidden), orderIds),
+            getSettingStrvSafe(this._settings, 'account-order', [])
+        );
     }
 
     _updateAutoHideVisibility() {

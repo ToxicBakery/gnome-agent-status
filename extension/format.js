@@ -1675,6 +1675,99 @@ export function sortProvidersByOrder(providers, orderIds = DEFAULT_PROVIDER_ORDE
 }
 
 /**
+ * Orders `accountIds` by the user's `account-order` list. Listed IDs come first, in
+ * list order. IDs not in the list keep their relative order after the listed IDs.
+ *
+ * @param {ReadonlyArray<string>} accountIds
+ * @param {ReadonlyArray<string>} [accountOrderIds=[]]
+ * @returns {Array<string>}
+ */
+export function orderAccountIds(accountIds, accountOrderIds = []) {
+    const ids = Array.isArray(accountIds)
+        ? accountIds.filter(id => typeof id === 'string' && id !== '')
+        : [];
+    const rankById = new Map();
+    if (Array.isArray(accountOrderIds)) {
+        for (const rawId of accountOrderIds) {
+            const id = typeof rawId === 'string' ? rawId.trim() : '';
+            if (id && !rankById.has(id))
+                rankById.set(id, rankById.size);
+        }
+    }
+    if (rankById.size === 0)
+        return [...ids];
+
+    return ids
+        .map((id, originalIndex) => ({id, originalIndex}))
+        .sort((a, b) => {
+            const rankA = rankById.has(a.id) ? rankById.get(a.id) : rankById.size + a.originalIndex;
+            const rankB = rankById.has(b.id) ? rankById.get(b.id) : rankById.size + b.originalIndex;
+            return rankA - rankB;
+        })
+        .map(({id}) => id);
+}
+
+/**
+ * Sorts the `accounts` of each provider by the user's `account-order` list (see
+ * `orderAccountIds`). Returns a shallow copy of a provider only when its order changes.
+ * The display order does not change the active or system-default account.
+ *
+ * @param {Array<object>} providers
+ * @param {ReadonlyArray<string>} [accountOrderIds=[]]
+ * @returns {Array<object>}
+ */
+export function sortProviderAccountsByOrder(providers, accountOrderIds = []) {
+    if (!Array.isArray(providers))
+        return [];
+    if (!Array.isArray(accountOrderIds) || accountOrderIds.length === 0)
+        return providers;
+
+    return providers.map(prov => {
+        const accounts = Array.isArray(prov?.accounts) ? prov.accounts : null;
+        if (!accounts || accounts.length < 2)
+            return prov;
+        const byId = new Map();
+        for (const acc of accounts) {
+            if (acc && typeof acc.id === 'string' && !byId.has(acc.id))
+                byId.set(acc.id, acc);
+        }
+        if (byId.size !== accounts.length)
+            return prov;
+        const orderedIds = orderAccountIds(accounts.map(a => a.id), accountOrderIds);
+        if (orderedIds.every((id, i) => id === accounts[i].id))
+            return prov;
+        return {...prov, accounts: orderedIds.map(id => byId.get(id))};
+    });
+}
+
+/**
+ * Moves `accountId` by `delta` positions inside the display order of one provider and
+ * returns the new `account-order` list. The order of this provider is written in full;
+ * entries of other providers keep their place.
+ *
+ * @param {ReadonlyArray<string>} accountOrderIds Current `account-order` value
+ * @param {ReadonlyArray<string>} providerAccountIds Account IDs of the provider, in report order
+ * @param {string} accountId
+ * @param {number} delta `-1` moves up, `1` moves down
+ * @returns {Array<string>}
+ */
+export function moveAccountInOrder(accountOrderIds, providerAccountIds, accountId, delta) {
+    const current = Array.isArray(accountOrderIds)
+        ? accountOrderIds.filter(id => typeof id === 'string' && id.trim() !== '')
+        : [];
+    const ordered = orderAccountIds(providerAccountIds, current);
+    const fromIndex = ordered.indexOf(accountId);
+    const targetIndex = fromIndex + delta;
+    if (fromIndex < 0 || targetIndex < 0 || targetIndex >= ordered.length || delta === 0)
+        return current;
+
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.splice(targetIndex, 0, moved);
+    const providerSet = new Set(ordered);
+    return [...current.filter(id => !providerSet.has(id)), ...ordered];
+}
+
+/**
  * Returns the short display name of a provider or panel entry.
  *
  * @param {object|null|undefined} entryOrProvider

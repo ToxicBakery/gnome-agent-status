@@ -22,6 +22,7 @@ import {
     filterVisibleProviders,
     normalizeStatusReport,
     resolveEffectivePopoverLayout,
+    sortProviderAccountsByOrder,
     sortProvidersByOrder,
 } from '../format.js';
 import {ProviderDetailPage} from './detailPage.js';
@@ -279,7 +280,7 @@ export class PopoverController {
             );
         }
 
-        for (const optKey of ['provider-order', 'popover-layout']) {
+        for (const optKey of ['provider-order', 'account-order', 'popover-layout']) {
             const sigId = connectSettingChangedSafe(
                 this._settings,
                 optKey,
@@ -625,7 +626,10 @@ export class PopoverController {
             'provider-order',
             DEFAULT_PROVIDER_ORDER
         );
-        const allProviders = this._report?.providers ?? [];
+        const allProviders = sortProviderAccountsByOrder(
+            this._report?.providers ?? [],
+            getSettingStrvSafe(this._settings, 'account-order', [])
+        );
         const visibleProviders = sortProvidersByOrder(
             filterVisibleProviders(allProviders, hiddenIds),
             orderIds
