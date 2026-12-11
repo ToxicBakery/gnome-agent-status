@@ -226,6 +226,7 @@ export class BackendClient {
         this._lastError = null;
         this._isCollecting = false;
         this._queuedForceCollect = false;
+        this._queuedPruneCollect = false;
 
         this._activeProcs = new Set();
         this._cancellables = new Set();
@@ -1097,25 +1098,35 @@ export class BackendClient {
     }
 
     /**
-     * Triggers an asynchronous `gnome-agent-status collect [--force]` run.
-     * Coalesces concurrent requests safely without dropping a manual `--force` request.
+     * Triggers an asynchronous `gnome-agent-status collect [--force] [--prune]` run.
+     * Coalesces concurrent requests safely without dropping a manual `--force` or `--prune` request.
+     *
+     * `prune` removes cached accounts that the current config no longer reports
+     * (renamed or removed accounts, old Antigravity identities). It implies `force`.
      *
      * @param {boolean} [force=false]
+     * @param {{prune?: boolean}} [options]
      * @returns {Promise<object|null>}
      */
-    async collect(force = false) {
+    async collect(force = false, {prune = false} = {}) {
         if (this._destroyed)
             return null;
 
         if (this._isCollecting) {
-            if (force)
+            if (force || prune)
                 this._queuedForceCollect = true;
+            if (prune)
+                this._queuedPruneCollect = true;
             return this._lastReport;
         }
 
         this._setCollecting(true);
         try {
-            const args = force ? ['collect', '--force'] : ['collect'];
+            const args = ['collect'];
+            if (force || prune)
+                args.push('--force');
+            if (prune)
+                args.push('--prune');
             const res = await this._execCliAsync(args);
             if (this._destroyed || !res)
                 return null;
@@ -1140,8 +1151,10 @@ export class BackendClient {
         } finally {
             this._setCollecting(false);
             if (!this._destroyed && this._queuedForceCollect) {
+                const queuedPrune = Boolean(this._queuedPruneCollect);
                 this._queuedForceCollect = false;
-                void this.collect(true);
+                this._queuedPruneCollect = false;
+                void this.collect(true, {prune: queuedPrune});
             }
         }
     }

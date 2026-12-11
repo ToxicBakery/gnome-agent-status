@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Top bar support for multiple accounts of the same provider through `panel-account-mode` (`'active'`, `'all'`, `'selected'`) and `panel-account-ids`.
 - New `labeled-pills` value (`Pills with text`) for `panel-mode`, account tooltips for `compact-pills`, and quota alerts for all accounts shown in the top bar.
+- New `collect --prune` option. It removes cached accounts that the current config and discovery no longer report (renamed or removed accounts, old Antigravity identities), and their active-account pins. The history of current accounts stays.
+- New `Clean Account Cache` button in `Quick Options`. It runs `collect --force --prune`.
 
 ## [0.2.0] - 2026-11-15
 
