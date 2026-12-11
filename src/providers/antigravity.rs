@@ -63,17 +63,27 @@ impl UsageProvider for AntigravityProvider {
         let mut out = Vec::new();
         let home = ctx.home_dir.as_deref();
 
-        for (idx, m) in manual.iter().enumerate() {
-            let expanded = m
-                .path
+        let expand_path = |m: &ManualAccountConfig| {
+            m.path
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|p| expand_tilde_with_home(p, home));
+                .map(|p| expand_tilde_with_home(p, home))
+        };
+        // Only one manual entry maps to the host login (keyring slot and local language server):
+        // the first active entry with no `path`, or with the host `~/.gemini` data directory.
+        // An entry with a different data directory (for example a second login for a container)
+        // never becomes the system default, whatever its position in `config.toml`.
+        // Secondary manual entries without an active session must never mutate GNOME Keyring.
+        let default_idx = manual.iter().position(|m| {
+            m.poll_mode == PollMode::Active
+                && is_host_agy_data_path(expand_path(m).as_deref(), home)
+        });
+
+        for (idx, m) in manual.iter().enumerate() {
+            let expanded = expand_path(m);
             let source_label = expanded.as_deref().map(|p| abbreviate_home(p, home));
-            // Only the first manual active entry (or explicitly "default") maps to the active keyring slot;
-            // secondary manual entries without an active session must never mutate GNOME Keyring.
-            let is_default = idx == 0 && m.poll_mode == PollMode::Active;
+            let is_default = default_idx == Some(idx);
 
             out.push(AccountDescriptor {
                 provider_id: "agy".to_string(),
@@ -388,6 +398,21 @@ fn current_euid() -> Option<u32> {
 
 /// Resolves the `ANTIGRAVITY_CLI_APP_DATA_DIR` override ONLY when `path` explicitly targets
 /// an `antigravity-cli` profile directory (avoiding the v0.1 bug that pointed it at `~/.gemini`).
+/// Returns `true` when `path` is unset, or is the host Antigravity data directory
+/// (`~/.gemini` or `~/.gemini/antigravity-cli`) that the host `agy` login uses.
+fn is_host_agy_data_path(path: Option<&Path>, home: Option<&Path>) -> bool {
+    let Some(path) = path else {
+        return true;
+    };
+    let Some(home) = home else {
+        return false;
+    };
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let target = canon(path);
+    let gemini = home.join(".gemini");
+    target == canon(&gemini) || target == canon(&gemini.join("antigravity-cli"))
+}
+
 pub fn resolve_agy_cli_app_data_dir(path: &Path) -> Option<PathBuf> {
     if path.join("antigravity-cli").is_dir() {
         return Some(path.join("antigravity-cli"));
@@ -1636,6 +1661,77 @@ mod tests {
             }
             other => panic!("expected Success, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_only_host_data_path_entry_becomes_system_default_whatever_its_position() {
+        let root = std::env::temp_dir().join(format!(
+            "gas-agy-default-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let home = root.join("home");
+        fs::create_dir_all(home.join(".gemini").join("antigravity-cli")).unwrap();
+        fs::create_dir_all(home.join(".agy-accounts/2/gemini")).unwrap();
+
+        let mut ctx = FetchContext::from_config(&crate::config::Config::default());
+        ctx.home_dir = Some(home.clone());
+        ctx.xdg_config_dir = Some(home.join(".config"));
+        ctx.proc_root = root.join("proc");
+        ctx.env_overrides = Some(std::collections::BTreeMap::new());
+
+        let manual = |id: &str, path: Option<&str>, binary: Option<&str>| ManualAccountConfig {
+            id: id.to_string(),
+            label: Some(id.to_string()),
+            path: path.map(str::to_string),
+            binary: binary.map(str::to_string),
+            poll_mode: PollMode::Active,
+            switch_command: None,
+        };
+        let defaults = |accounts: &[ManualAccountConfig]| -> Vec<(String, bool)> {
+            AntigravityProvider::new()
+                .discover_accounts(accounts, false, &ctx)
+                .into_iter()
+                .map(|d| (d.id, d.is_system_default))
+                .collect()
+        };
+        let second_login = manual(
+            "toxic",
+            Some("~/.agy-accounts/2/gemini"),
+            Some("/usr/local/bin/agy-usage-a2"),
+        );
+
+        // 1. The second login is first in the config: the host entry is still the default.
+        assert_eq!(
+            defaults(&[second_login.clone(), manual("ian", Some("~/.gemini"), None)]),
+            vec![
+                ("agy:toxic".to_string(), false),
+                ("agy:ian".to_string(), true)
+            ]
+        );
+
+        // 2. A host entry with a custom `binary` and no `path` stays the default.
+        assert_eq!(
+            defaults(&[
+                manual("host", None, Some("~/.local/bin/agy")),
+                second_login.clone()
+            ]),
+            vec![
+                ("agy:host".to_string(), true),
+                ("agy:toxic".to_string(), false)
+            ]
+        );
+
+        // 3. Only a second login: no manual entry claims the host login.
+        assert_eq!(
+            defaults(std::slice::from_ref(&second_login)),
+            vec![("agy:toxic".to_string(), false)]
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

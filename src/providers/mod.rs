@@ -183,6 +183,10 @@ pub trait UsageProvider: Send + Sync {
 pub struct CollectOptions {
     pub force: bool,
     pub provider_filter: Option<String>,
+    /// Remove cached accounts (and their active-account pins) that the current config and
+    /// discovery no longer report. Without it, the cache keeps them, and Antigravity shows
+    /// them as `PassiveCached`.
+    pub prune: bool,
 }
 
 /// Registry of built-in usage providers in canonical UI display order.
@@ -452,9 +456,13 @@ impl ProviderRegistry {
         }
 
         let mut provider_reports: Vec<ProviderReport> = Vec::new();
+        // Account IDs that this run reports, and providers that this run did not refresh.
+        let mut reported_ids: HashSet<String> = HashSet::new();
+        let mut passthrough_providers: HashSet<&'static str> = HashSet::new();
 
         for (plan_idx, plan) in plans.into_iter().enumerate() {
             if let Some(mut passthrough) = plan.passthrough_report {
+                passthrough_providers.insert(plan.meta.id);
                 let pin = collector_state
                     .active_accounts
                     .get(plan.meta.id)
@@ -511,7 +519,7 @@ impl ProviderRegistry {
             }
 
             // Retain passive cached Antigravity accounts seen previously under another identity.
-            if plan.preserve_passive_agy_cache && !account_reports.is_empty() {
+            if plan.preserve_passive_agy_cache && !opts.prune && !account_reports.is_empty() {
                 for cached_acct in collector_state.accounts.values() {
                     if cached_acct.provider_id == "agy"
                         && !seen_ids.contains(&cached_acct.account_id)
@@ -525,6 +533,8 @@ impl ProviderRegistry {
                     }
                 }
             }
+
+            reported_ids.extend(seen_ids);
 
             if account_reports.is_empty() {
                 continue;
@@ -545,6 +555,15 @@ impl ProviderRegistry {
             ));
         }
 
+        if opts.prune {
+            prune_unreported_accounts(
+                &mut collector_state,
+                &reported_ids,
+                &passthrough_providers,
+                opts.provider_filter.as_deref(),
+            );
+        }
+
         let mut report = StatusReport::from_providers(
             provider_reports,
             &cfg.separator,
@@ -563,6 +582,30 @@ impl ProviderRegistry {
 
         Ok(report)
     }
+}
+
+/// Removes cached accounts that this collect run did not report, and the active-account
+/// pins that point to them. A provider that the run did not refresh (`--provider` filter
+/// passthrough) keeps its cache. A `"default"` pin always stays.
+fn prune_unreported_accounts(
+    collector_state: &mut CollectorState,
+    reported_ids: &HashSet<String>,
+    passthrough_providers: &HashSet<&'static str>,
+    provider_filter: Option<&str>,
+) {
+    let in_scope = |provider_id: &str| {
+        !passthrough_providers.contains(provider_id)
+            && provider_filter.is_none_or(|f| f.trim().eq_ignore_ascii_case(provider_id))
+    };
+
+    collector_state
+        .accounts
+        .retain(|id, acct| !in_scope(&acct.provider_id) || reported_ids.contains(id));
+    collector_state
+        .active_accounts
+        .retain(|provider_id, account_id| {
+            account_id == "default" || !in_scope(provider_id) || reported_ids.contains(account_id)
+        });
 }
 
 fn apply_poll_outcome(
@@ -930,6 +973,222 @@ fn canonicalize_lossy(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hermetic `agy` stand-in: one descriptor for each manual account, and a fixed
+    /// `ActiveOk` report for each poll. It uses no network, no `$HOME`, and no `/proc`.
+    struct StaticAgyProvider;
+
+    impl UsageProvider for StaticAgyProvider {
+        fn meta(&self) -> ProviderMeta {
+            ProviderMeta {
+                id: "agy",
+                display_name: "Antigravity",
+                icon_name: "provider-agy",
+                dashboard_url: "https://example.invalid/agy",
+                default_ttl_secs: 300,
+            }
+        }
+
+        fn discover_accounts(
+            &self,
+            manual: &[ManualAccountConfig],
+            _auto_discover: bool,
+            _ctx: &FetchContext,
+        ) -> Vec<AccountDescriptor> {
+            manual
+                .iter()
+                .map(|m| AccountDescriptor {
+                    provider_id: "agy".to_string(),
+                    id: format!("agy:{}", m.id),
+                    label: m.display_label(),
+                    dedup_key: None,
+                    path: None,
+                    source_label: None,
+                    binary: None,
+                    is_system_default: false,
+                    poll_mode: PollMode::Active,
+                    login_command: None,
+                    switch_command: None,
+                })
+                .collect()
+        }
+
+        fn fetch_account(
+            &self,
+            account: &AccountDescriptor,
+            _cached: Option<&CachedAccountState>,
+            ctx: &FetchContext,
+        ) -> AccountFetchOutcome {
+            AccountFetchOutcome::Success(AccountReport {
+                id: account.id.clone(),
+                label: account.label.clone(),
+                source_label: None,
+                is_system_default: false,
+                is_active: false,
+                plan_tier: None,
+                state: AccountState::ActiveOk,
+                is_stale: false,
+                status_note: None,
+                extra_info: None,
+                error: None,
+                login_command: None,
+                updated_at_epoch: Some(ctx.now_epoch()),
+                buckets: Vec::new(),
+                credits: None,
+                sparkline: Vec::new(),
+            })
+        }
+    }
+
+    fn stale_cached_account(provider_id: &str, account_id: &str, epoch: i64) -> CachedAccountState {
+        CachedAccountState {
+            provider_id: provider_id.to_string(),
+            account_id: account_id.to_string(),
+            label: "Old".to_string(),
+            source_label: None,
+            is_system_default: false,
+            plan_tier: None,
+            state: AccountState::ActiveOk,
+            status_note: None,
+            extra_info: None,
+            error: None,
+            login_command: None,
+            last_fetch_attempt_epoch: Some(epoch),
+            last_success_epoch: Some(epoch),
+            retry_after_epoch: None,
+            consecutive_429s: 0,
+            buckets: Vec::new(),
+            credits: None,
+            sparkline: Vec::new(),
+        }
+    }
+
+    fn agy_account_ids(report: &StatusReport) -> Vec<String> {
+        report
+            .providers
+            .iter()
+            .find(|p| p.id == "agy")
+            .map(|p| p.accounts.iter().map(|a| a.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn test_collect_prune_removes_renamed_and_removed_accounts_from_cache() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let sandbox =
+            std::env::temp_dir().join(format!("gas-prune-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&sandbox).unwrap();
+
+        // The config renamed the `~/.gemini` account from `ian` to `agy`.
+        let config_path = sandbox.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "auto_discover = false\n\n[providers.agy]\nenabled = true\n\n\
+             [[providers.agy.accounts]]\nid = \"agy\"\nlabel = \"Ian\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load(Some(&config_path)).expect("load config");
+
+        let now = jiff::Timestamp::from_second(1_797_011_129).unwrap();
+        let ctx = FetchContext {
+            http: HttpClient::new(Duration::from_secs(1)),
+            timeout: Duration::from_secs(1),
+            now,
+            home_dir: Some(sandbox.join("home")),
+            xdg_config_dir: Some(sandbox.join("home").join(".config")),
+            proc_root: sandbox.join("proc"),
+            endpoints: EndpointOverrides::default(),
+            env_overrides: Some(BTreeMap::new()),
+        };
+        let registry = ProviderRegistry::new(vec![Box::new(StaticAgyProvider)]);
+        let cache_store = CacheStore::new(sandbox.join("cache"));
+
+        let seed_stale_entries = || {
+            let _lock = cache_store.lock().unwrap();
+            let mut state = cache_store.load_collector_cache();
+            let old = now.as_second() - 3_000;
+            state.accounts.insert(
+                "agy:ian".to_string(),
+                stale_cached_account("agy", "agy:ian", old),
+            );
+            state.accounts.insert(
+                "claude:old".to_string(),
+                stale_cached_account("claude", "claude:old", old),
+            );
+            state
+                .active_accounts
+                .insert("agy".to_string(), "agy:ian".to_string());
+            state
+                .active_accounts
+                .insert("claude".to_string(), "default".to_string());
+            cache_store.save_collector_cache(&state).unwrap();
+        };
+        seed_stale_entries();
+
+        // 1. A normal collect keeps the old Antigravity identity as a passive account.
+        let normal = registry
+            .collect(&cfg, &cache_store, &CollectOptions::default(), &ctx)
+            .expect("normal collect");
+        assert_eq!(agy_account_ids(&normal), vec!["agy:agy", "agy:ian"]);
+        let cached = cache_store.load_collector_cache();
+        assert!(cached.accounts.contains_key("agy:ian"));
+        assert!(cached.accounts.contains_key("claude:old"));
+
+        // 2. `--prune` removes each account that the run did not report, and its pin.
+        let pruned = registry
+            .collect(
+                &cfg,
+                &cache_store,
+                &CollectOptions {
+                    force: true,
+                    prune: true,
+                    ..CollectOptions::default()
+                },
+                &ctx,
+            )
+            .expect("prune collect");
+        assert_eq!(agy_account_ids(&pruned), vec!["agy:agy"]);
+        let cached = cache_store.load_collector_cache();
+        assert_eq!(
+            cached.accounts.keys().cloned().collect::<Vec<_>>(),
+            vec!["agy:agy".to_string()]
+        );
+        assert_eq!(cached.active_accounts.get("agy"), None);
+        assert_eq!(
+            cached.active_accounts.get("claude").map(String::as_str),
+            Some("default"),
+            "a \"default\" pin is not an account and must stay"
+        );
+        let state_report = cache_store.load_cached_report(&cfg.separator, now.as_second());
+        assert_eq!(agy_account_ids(&state_report), vec!["agy:agy"]);
+
+        // 3. `--prune --provider claude` does not touch the cache of other providers.
+        seed_stale_entries();
+        registry
+            .collect(
+                &cfg,
+                &cache_store,
+                &CollectOptions {
+                    force: true,
+                    prune: true,
+                    provider_filter: Some("claude".to_string()),
+                },
+                &ctx,
+            )
+            .expect("filtered prune collect");
+        let cached = cache_store.load_collector_cache();
+        assert!(cached.accounts.contains_key("agy:ian"));
+        assert!(!cached.accounts.contains_key("claude:old"));
+        assert_eq!(
+            cached.active_accounts.get("agy").map(String::as_str),
+            Some("agy:ian")
+        );
+
+        let _ = std::fs::remove_dir_all(&sandbox);
+    }
 
     #[test]
     fn test_deduplicate_accounts_merges_copied_switcher_slot() {

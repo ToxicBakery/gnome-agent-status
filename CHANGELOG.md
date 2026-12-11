@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Top bar support for multiple accounts of the same provider through `panel-account-mode` (`'active'`, `'all'`, `'selected'`) and `panel-account-ids`.
 - New `labeled-pills` value (`Pills with text`) for `panel-mode`, account tooltips for `compact-pills`, and quota alerts for all accounts shown in the top bar.
+- New `collect --prune` option. It removes cached accounts that the current config and discovery no longer report (renamed or removed accounts, old Antigravity identities), and their active-account pins. The history of current accounts stays.
+- New `Clean Account Cache` button in `Quick Options`. It runs `collect --force --prune`.
 - New `account-order` GSettings key and **Account Order** group in Preferences (Refresh & Visibility). Up/Down buttons set the order of the accounts of each provider in the top bar, the popover cards, the detail page, and the copied summary. The order does not change `config.toml`, the active account, or the system-default account.
 
 ## [0.2.0] - 2026-11-15

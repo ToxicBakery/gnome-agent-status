@@ -35,6 +35,7 @@ import {
  * - Quota Metric (`% Used`, `% Remaining`)
  * - Auto-Hide When Empty toggle
  * - `Manage Custom Account Locations…` button calling `openPreferences()`
+ * - `Clean Account Cache` button: removes cached accounts that the config no longer has, then refreshes
  */
 export class QuickOptionsPage {
     constructor({
@@ -44,6 +45,7 @@ export class QuickOptionsPage {
         onOpenThemes,
         onLayoutChanged,
         onOpenPreferences,
+        onCleanCache,
     }) {
         this._settings = settings;
         this._tooltips = tooltips;
@@ -293,6 +295,18 @@ export class QuickOptionsPage {
             onActivate: () => onOpenPreferences(),
         });
         footerBox.add_child(customLocationsBtn.actor);
+
+        const cleanCacheBtn = createFooterRowButton({
+            title: _('Clean Account Cache'),
+            trailingGlyph: '↻',
+            onActivate: () => onCleanCache?.(),
+        });
+        cleanCacheBtn.actor.accessible_name = _('Clean Account Cache');
+        this._tooltips?.attach(
+            cleanCacheBtn.actor,
+            _('Remove cached accounts that are no longer in the config, then refresh')
+        );
+        footerBox.add_child(cleanCacheBtn.actor);
 
         this.actor.add_child(headerRow);
         this.actor.add_child(new St.Widget({style_class: 'gas-divider', x_expand: true}));

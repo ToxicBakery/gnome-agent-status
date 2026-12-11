@@ -182,6 +182,10 @@ export class PopoverController {
                 this._menu?.close();
                 this._indicator.openExtensionPreferences();
             },
+            onCleanCache: () => {
+                void this._backend.collect(true, {prune: true});
+                this.navigateTo('main');
+            },
         });
 
         this._themesPage = new ThemesPage({
