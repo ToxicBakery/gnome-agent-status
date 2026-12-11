@@ -274,7 +274,7 @@ gnome-agent-status cached [--pretty | --waybar | --tmux]
 
 | Subcommand | Description |
 | :--- | :--- |
-| `gnome-agent-status collect [--force] [--provider <id>] [--pretty]` | Refresh expired accounts, update 7-day hourly sparklines, atomically write `state.json`, and print `StatusReport` v2 JSON. `--force` honors a `30s` manual debounce and HTTP `429` `retry_after` locks. |
+| `gnome-agent-status collect [--force] [--provider <id>] [--prune] [--pretty]` | Refresh expired accounts, update 7-day hourly sparklines, atomically write `state.json`, and print `StatusReport` v2 JSON. `--force` honors a `30s` manual debounce and HTTP `429` `retry_after` locks. `--prune` removes cached accounts that the config no longer has (for example, a renamed account), and their pins. The `Clean Account Cache` button in `Quick Options` runs `collect --force --prune`. |
 | `gnome-agent-status cached [--pretty \| --waybar \| --tmux]` | Read `state.json` / `collector-cache.json`, apply passive reset time-decay (`now >= resets_at_epoch => 0% used`), and print output in `<2ms` with zero network or subprocess I/O. |
 | `gnome-agent-status doctor [--json]` | Inspect binary/OS metadata, `config.toml` syntax & `0600` permissions, cache directory (`0700`) & cache files (`0600`), GNOME extension & `gschemas.compiled`, and 10-provider discovery counts with **zero** secret or email leakage. |
 | `gnome-agent-status account select <provider_id> <account_id>` | Pin `<account_id>` (or `"default"`) as active for `<provider_id>`, run optional `switch_command`, update `state.json`, and print updated `StatusReport` v2 JSON. |

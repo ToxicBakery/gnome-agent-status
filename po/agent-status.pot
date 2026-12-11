@@ -1059,3 +1059,11 @@ msgstr ""
 #: extension/popover/detailPage.js
 msgid "Active account"
 msgstr ""
+
+#: extension/popover/optionsPage.js
+msgid "Clean Account Cache"
+msgstr ""
+
+#: extension/popover/optionsPage.js
+msgid "Remove cached accounts that are no longer in the config, then refresh"
+msgstr ""
