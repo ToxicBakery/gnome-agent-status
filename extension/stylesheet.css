@@ -490,6 +490,10 @@
     spacing: 14px;
 }
 
+.gas-account-cards-box {
+    spacing: 10px;
+}
+
 .gas-hero-card {
     border-radius: 12px;
     border: 1px solid transparent;
