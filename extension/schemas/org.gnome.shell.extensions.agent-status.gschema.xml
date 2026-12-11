@@ -97,6 +97,12 @@
       <description>Ordered list of canonical provider IDs controlling top bar pills, text summaries, and main popover cards.</description>
     </key>
 
+    <key name="account-order" type="as">
+      <default>[]</default>
+      <summary>Account display order</summary>
+      <description>Ordered list of account IDs (for example 'agy:agy') controlling the order of the accounts of each provider in top bar pills, popover cards, and text summaries. Accounts not in the list keep the collector order after the listed accounts. This order does not change the system-default account.</description>
+    </key>
+
     <key name="notify-on-warning" type="b">
       <default>false</default>
       <summary>Notify when a provider crosses the 80% warning threshold</summary>
