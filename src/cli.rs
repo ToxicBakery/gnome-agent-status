@@ -65,6 +65,10 @@ pub enum Commands {
         /// Restrict live refresh to a single canonical provider ID (`claude`, `codex`, `grok`, `cursor`, `agy`, `openrouter`, `copilot`, `gemini`, `windsurf`, `deepseek`).
         #[arg(long)]
         provider: Option<String>,
+
+        /// Remove cached accounts that the current config and discovery no longer report (renamed or removed accounts, old Antigravity identities). The history of current accounts stays.
+        #[arg(long)]
+        prune: bool,
     },
 
     /// Read `state.json` / `collector-cache.json`, apply passive time-decay, and print JSON, Waybar/tmux status, or text with zero network I/O.
@@ -425,12 +429,17 @@ pub fn execute_cli(cli: &Cli, runtime: &CliRuntime<'_>) -> Result<Option<String>
             ))
         }
 
-        Some(Commands::Collect { force, provider }) => run_collect(
+        Some(Commands::Collect {
+            force,
+            provider,
+            prune,
+        }) => run_collect(
             cli,
             runtime,
             CollectOptions {
                 force: *force,
                 provider_filter: provider.clone(),
+                prune: *prune,
             },
         ),
 
@@ -507,9 +516,30 @@ mod tests {
         assert_eq!(collect_cli.config, Some(PathBuf::from("/tmp/cfg.toml")));
         assert!(collect_cli.pretty);
         match collect_cli.command {
-            Some(Commands::Collect { force, provider }) => {
+            Some(Commands::Collect {
+                force,
+                provider,
+                prune,
+            }) => {
                 assert!(force);
                 assert_eq!(provider.as_deref(), Some("claude"));
+                assert!(!prune);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let prune_cli =
+            Cli::try_parse_from(["gnome-agent-status", "collect", "--force", "--prune"])
+                .expect("parse collect --prune");
+        match prune_cli.command {
+            Some(Commands::Collect {
+                force,
+                provider,
+                prune,
+            }) => {
+                assert!(force);
+                assert!(provider.is_none());
+                assert!(prune);
             }
             other => panic!("unexpected command: {other:?}"),
         }
